@@ -158,9 +158,16 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, path: string
     const room = roomStore.get(roomMatch[1]);
     if (!room) return sendJson(res, 404, { error: "Room not found or expired" });
     const state = room.toState("");
+    // Recorded per-person votes are public for anonymous rooms but private to
+    // the signed-in owner of an owned room. Everyone still gets round
+    // titles/statuses/estimates so they can join and follow the session.
+    const uid = userIdFromRequest(req);
+    const canSeeHistory = room.ephemeral || (uid != null && uid === room.ownerId);
     const history: Record<string, unknown> = {};
-    for (const r of state.rounds) {
-      if (r.status === "finished") history[r.id] = room.roundVotes(r.id);
+    if (canSeeHistory) {
+      for (const r of state.rounds) {
+        if (r.status === "finished") history[r.id] = room.roundVotes(r.id);
+      }
     }
     return sendJson(res, 200, {
       room: { id: state.id, name: state.name, deck: state.deck, ephemeral: state.ephemeral, expiresAt: state.expiresAt },
@@ -333,7 +340,7 @@ wss.on("connection", (ws, req) => {
     if (!conn) return;
     const { room, connId } = conn;
     const isFacilitator = room.isFacilitator(connId);
-    let extra: ServerMessage | undefined;
+    let finishedRoundId: string | null = null;
 
     switch (msg.type) {
       case "vote":
@@ -351,10 +358,8 @@ wss.on("connection", (ws, req) => {
         break;
       case "finishRound":
         if (isFacilitator) {
-          const finishedId = room.toState(connId).activeRoundId;
+          finishedRoundId = room.toState(connId).activeRoundId;
           room.finishRound(msg.estimate);
-          // Push the just-finished round's votes so open clients fill history.
-          if (finishedId) extra = { type: "roundHistory", roundId: finishedId, votes: room.roundVotes(finishedId) };
         }
         break;
       case "activateRound":
@@ -380,7 +385,21 @@ wss.on("connection", (ws, req) => {
       default:
         return;
     }
-    broadcast(room, extra);
+    broadcast(room);
+
+    // Push the just-finished round's recorded votes, but only to clients allowed
+    // to see history (owner-only for owned rooms; everyone for anonymous rooms).
+    if (finishedRoundId) {
+      const historyMsg: ServerMessage = {
+        type: "roundHistory",
+        roundId: finishedRoundId,
+        votes: room.roundVotes(finishedRoundId),
+      };
+      for (const sock of roomSockets.get(room.id) ?? []) {
+        const c = conns.get(sock);
+        if (c && room.canSeeHistory(c.connId)) send(sock, historyMsg);
+      }
+    }
   });
 
   ws.on("close", () => leave(ws));

@@ -144,6 +144,7 @@ function RoomLive(props: {
             rounds={state.rounds}
             history={room.history}
             canControl={state.youAreFacilitator}
+            historyPrivate={!state.ephemeral && !state.youAreFacilitator}
             onActivate={room.activateRound}
           />
         )}
@@ -483,6 +484,7 @@ function RoundsSidebar(props: {
   rounds: Round[];
   history: Record<string, RecordedVote[]>;
   canControl: boolean;
+  historyPrivate: boolean;
   onActivate: (roundId: string) => void;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
@@ -531,6 +533,9 @@ function RoundsSidebar(props: {
                         </li>
                       ))}
                     </ul>
+                  )}
+                  {r.status === "finished" && props.historyPrivate && !(votes && votes.length > 0) && (
+                    <p className="muted small">🔒 Vote details are visible to the room owner.</p>
                   )}
                   {props.canControl && r.status !== "active" && (
                     <button className="ghost sm" onClick={() => props.onActivate(r.id)}>

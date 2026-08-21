@@ -179,6 +179,15 @@ export class LiveRoom {
     return connId === this.managerConnId;
   }
 
+  /**
+   * May this connection see recorded per-person vote history? Anonymous rooms
+   * are public; an owned room's history is private to its signed-in owner.
+   */
+  canSeeHistory(connId: string): boolean {
+    if (this.ephemeral) return true;
+    return this.participants.get(connId)?.userId === this.ownerId;
+  }
+
   addParticipant(connId: string, name: string, userId: string | null): void {
     this.participants.set(connId, { connId, name: cleanName(name), userId, joinedAt: Date.now() });
     // First arrival in an ephemeral room becomes the facilitator.
