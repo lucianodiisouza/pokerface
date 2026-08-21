@@ -74,6 +74,16 @@ Vercel** at <https://poker.oprimo.dev>.
 When `VITE_WS_URL` is unset the client falls back to the same origin, which is
 what the all-in-one self-host setup below relies on.
 
+### Continuous deployment
+
+Both services auto-deploy on every push to `main`:
+
+- **Railway** is connected to this GitHub repo (service source → `main`) and rebuilds
+  the backend on push. It needs a **Volume** (mounted at `/data`) plus the env vars
+  `DATABASE_PATH=/data/pokerface.db` and `JWT_SECRET` so accounts and history persist.
+- **Vercel** is connected to the same repo and rebuilds the frontend on push, using the
+  `VITE_WS_URL` project env var to reach the backend.
+
 ## Self-hosting (all-in-one)
 
 It's a single stateless Node process — deploy it anywhere that runs Node.
