@@ -15,6 +15,7 @@ import { getStoredName, storeName } from "../name";
 import { DeckPicker } from "../components/DeckPicker";
 import { Modal } from "../components/Modal";
 import { primeAudio, tick, chime } from "../sound";
+import { roundsToCsv, roundsToText, downloadText, slugify } from "../export";
 
 export function Room() {
   const { roomId = "" } = useParams();
@@ -80,10 +81,12 @@ function RoomLive(props: {
   seedHistory: Record<string, RecordedVote[]>;
   onRename: (n: string) => void;
 }) {
+  const { user, logout } = useAuth();
   const room = useRoom(props.roomId, props.name, props.seedHistory);
   const state = room.room;
   const you = state?.users.find((u) => u.id === room.youId);
   const activeRound = state?.rounds.find((r) => r.id === state.activeRoundId) ?? null;
+  const alone = (state?.users.length ?? 0) <= 1;
 
   const [toast, setToast] = useState<string | null>(null);
   useEffect(() => {
@@ -114,6 +117,16 @@ function RoomLive(props: {
         </div>
         <div className="topbar-nav">
           {state && <TimerBadge endsAt={state.timerEndsAt} />}
+          {user && (
+            <Link to="/app" className="ghost sm">
+              My sessions
+            </Link>
+          )}
+          {user && (
+            <button className="ghost sm" onClick={logout} title="Sign out">
+              Sign out
+            </button>
+          )}
           <InviteButton />
           <span className={`status status-${room.status}`}>
             {room.status === "open" ? "● live" : room.status === "connecting" ? "○ connecting" : "○ offline"}
@@ -126,21 +139,53 @@ function RoomLive(props: {
 
       <div className="room-body">
         <main className="room-main">
+          {state && (
+            <div className="session-status">
+              <SessionBadge ephemeral={state.ephemeral} expiresAt={state.expiresAt} />
+              {state.youAreFacilitator && (
+                <span
+                  className="facilitator-pill"
+                  title="You can reveal cards, run the timer, set estimates and manage rounds."
+                >
+                  ★ Facilitating
+                </span>
+              )}
+            </div>
+          )}
           {activeRound ? (
             <>
               <ActiveRound round={activeRound} />
-              {state && <Seats state={state} youId={room.youId} />}
+              {state && (
+                <Seats
+                  state={state}
+                  youId={room.youId}
+                  canControl={state.youAreFacilitator}
+                  onPass={room.passFacilitator}
+                />
+              )}
+              {state && state.users.length > 1 && (
+                <p className="seat-legend muted small">★ = facilitator (runs the session)</p>
+              )}
+              {alone && <InviteNudge />}
               {state?.revealed && <Results state={state} />}
             </>
           ) : total === 0 ? (
             <p className="muted center-text">No rounds yet — add tasks below.</p>
           ) : (
-            state && <SessionComplete state={state} canControl={state.youAreFacilitator} onReopen={room.activateRound} />
+            state && (
+              <SessionComplete
+                state={state}
+                history={room.history}
+                canControl={state.youAreFacilitator}
+                onReopen={room.activateRound}
+              />
+            )
           )}
         </main>
 
         {state && (
           <RoundsSidebar
+            name={state.name}
             rounds={state.rounds}
             history={room.history}
             canControl={state.youAreFacilitator}
@@ -192,7 +237,17 @@ function ActiveRound({ round }: { round: Round }) {
 }
 
 // ---- Seats / table ----
-function Seats({ state, youId }: { state: RoomState; youId: string | null }) {
+function Seats({
+  state,
+  youId,
+  canControl,
+  onPass,
+}: {
+  state: RoomState;
+  youId: string | null;
+  canControl: boolean;
+  onPass: (id: string) => void;
+}) {
   return (
     <ul className="seats">
       {state.users.map((u) => {
@@ -212,6 +267,15 @@ function Seats({ state, youId }: { state: RoomState; youId: string | null }) {
               {u.isFacilitator && <span title="Facilitator">★ </span>}
               {isYou ? "You" : u.name}
             </span>
+            {canControl && !isYou && !u.isFacilitator && (
+              <button
+                className="seat-pass"
+                title={`Make ${u.name} a facilitator`}
+                onClick={() => onPass(u.id)}
+              >
+                Make facilitator
+              </button>
+            )}
           </li>
         );
       })}
@@ -219,13 +283,47 @@ function Seats({ state, youId }: { state: RoomState; youId: string | null }) {
   );
 }
 
+// ---- Export (CSV / text) ----
+function ExportButtons({
+  name,
+  rounds,
+  history,
+  compact,
+}: {
+  name: string;
+  rounds: Round[];
+  history: Record<string, RecordedVote[]>;
+  compact?: boolean;
+}) {
+  if (rounds.filter((r) => r.status === "finished").length === 0) return null;
+  const base = slugify(name);
+  return (
+    <div className={`export-buttons ${compact ? "compact" : ""}`}>
+      <button
+        className="ghost sm"
+        onClick={() => downloadText(`${base}.csv`, roundsToCsv(rounds, history), "text/csv")}
+      >
+        ⬇ CSV
+      </button>
+      <button
+        className="ghost sm"
+        onClick={() => downloadText(`${base}.txt`, roundsToText(rounds, history), "text/plain")}
+      >
+        ⬇ Text
+      </button>
+    </div>
+  );
+}
+
 // ---- Session complete summary ----
 function SessionComplete({
   state,
+  history,
   canControl,
   onReopen,
 }: {
   state: RoomState;
+  history: Record<string, RecordedVote[]>;
   canControl: boolean;
   onReopen: (roundId: string) => void;
 }) {
@@ -239,6 +337,7 @@ function SessionComplete({
         <p className="muted">
           {rounds.length} round{rounds.length === 1 ? "" : "s"} estimated · {estimated} with an agreed estimate
         </p>
+        <ExportButtons name={state.name} rounds={rounds} history={history} />
       </div>
       <ul className="summary-list">
         {rounds.map((r) => (
@@ -318,6 +417,10 @@ function Deck(props: {
     : props.selected != null
     ? "You picked"
     : "Pick a card to vote";
+  const legend = [
+    props.deck.includes("?") && "? = unsure",
+    props.deck.includes("☕") && "☕ = need a break",
+  ].filter(Boolean);
   return (
     <div className="deck-wrap">
       <div className={`deck ${locked ? "disabled" : ""}`}>
@@ -343,6 +446,7 @@ function Deck(props: {
           {props.selected != null && !props.revealed && <strong className="deck-hint-pick"> {props.selected}</strong>}
         </p>
       )}
+      {legend.length > 0 && <p className="deck-legend muted small">{legend.join("  ·  ")}</p>}
     </div>
   );
 }
@@ -481,6 +585,7 @@ function AddTasksModal({ onClose, onAdd }: { onClose: () => void; onAdd: (text: 
 
 // ---- Rounds sidebar with history ----
 function RoundsSidebar(props: {
+  name: string;
   rounds: Round[];
   history: Record<string, RecordedVote[]>;
   canControl: boolean;
@@ -490,7 +595,10 @@ function RoundsSidebar(props: {
   const [openId, setOpenId] = useState<string | null>(null);
   return (
     <aside className="rounds-sidebar">
-      <h3>Rounds</h3>
+      <div className="rounds-sidebar-head">
+        <h3>Rounds</h3>
+        <ExportButtons name={props.name} rounds={props.rounds} history={props.history} compact />
+      </div>
       <ol className="rounds-list">
         {props.rounds.map((r) => {
           const votes = props.history[r.id];
@@ -582,20 +690,78 @@ function TimerBadge({ endsAt }: { endsAt: number | null }) {
   return <span className={`timer-badge ${remaining <= 5 ? "urgent" : ""}`}>⏱ {remaining}s</span>;
 }
 
-function InviteButton() {
+function useCopyLink(): [boolean, () => void] {
   const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(location.href);
+    } catch {
+      /* clipboard blocked — the URL is still in the address bar */
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+  return [copied, copy];
+}
+
+function InviteButton() {
+  const [copied, copy] = useCopyLink();
   return (
-    <button
-      className="ghost"
-      onClick={async () => {
-        await navigator.clipboard.writeText(location.href);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      }}
-    >
+    <button className="ghost" onClick={copy}>
       {copied ? "Copied!" : "Invite"}
     </button>
   );
+}
+
+// Shown while you're the only participant, so the meeting can actually start.
+function InviteNudge() {
+  const [copied, copy] = useCopyLink();
+  return (
+    <div className="invite-nudge">
+      <span className="invite-nudge-emoji" aria-hidden>
+        👋
+      </span>
+      <div>
+        <strong>You're the only one here.</strong>
+        <p className="muted small">Share the link so your team can join and vote.</p>
+      </div>
+      <button className="primary sm" onClick={copy}>
+        {copied ? "Link copied!" : "Copy invite link"}
+      </button>
+    </div>
+  );
+}
+
+// A badge in the header showing whether this session is saved or temporary.
+function SessionBadge({ ephemeral, expiresAt }: { ephemeral: boolean; expiresAt: number | null }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!ephemeral) return;
+    const id = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, [ephemeral]);
+
+  if (!ephemeral) {
+    return (
+      <span className="session-badge saved" title="Saved to the owner's account with full history.">
+        ● Saved
+      </span>
+    );
+  }
+  const label = expiresAt ? `Temporary · ${formatLeft(expiresAt - now)}` : "Temporary";
+  return (
+    <span className="session-badge temp" title="Anonymous session — it self-destructs when the timer runs out. Sign in to save sessions.">
+      ○ {label}
+    </span>
+  );
+}
+
+/** Coarse "time left" like "expires in 23h" / "expires in 45m". */
+function formatLeft(ms: number): string {
+  if (ms <= 0) return "expiring";
+  const mins = Math.round(ms / 60_000);
+  if (mins >= 60) return `expires in ${Math.round(mins / 60)}h`;
+  return `expires in ${Math.max(1, mins)}m`;
 }
 
 function YourName({ name, onChange }: { name: string; onChange: (n: string) => void }) {

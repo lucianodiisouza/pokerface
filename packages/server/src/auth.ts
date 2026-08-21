@@ -9,6 +9,14 @@ import { db } from "./db.js";
 
 const TOKEN_TTL = "30d";
 
+// Optional signup allowlist. When ALLOWED_SIGNUP_DOMAINS is set (comma-separated,
+// e.g. "acme.com,acme.io"), only those email domains may register — handy for
+// keeping a shared instance to your own team. Unset, anyone can register.
+const SIGNUP_DOMAINS = (process.env.ALLOWED_SIGNUP_DOMAINS ?? "")
+  .split(",")
+  .map((s) => s.trim().toLowerCase())
+  .filter(Boolean);
+
 // A stable secret keeps sessions valid across restarts; set JWT_SECRET in prod.
 const SECRET = process.env.JWT_SECRET ?? randomBytes(32).toString("hex");
 if (!process.env.JWT_SECRET) {
@@ -46,6 +54,9 @@ export async function registerUser(email: string, password: string): Promise<Aut
   const normalized = email.trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normalized)) throw new Error("Invalid email");
   if (password.length < 8) throw new Error("Password must be at least 8 characters");
+  if (SIGNUP_DOMAINS.length && !SIGNUP_DOMAINS.includes(normalized.split("@")[1])) {
+    throw new Error("Sign-ups are restricted to approved email domains.");
+  }
 
   const exists = db.prepare("SELECT 1 FROM users WHERE email = ?").get(normalized);
   if (exists) throw new Error("An account with that email already exists");
