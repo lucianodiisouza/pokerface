@@ -26,12 +26,63 @@ const WEB_DIST = join(__dirname, "../../web/dist");
 // HTTP: REST API + static file serving
 // ---------------------------------------------------------------------------
 
+// Optional origin allowlist. When ALLOWED_ORIGINS is set (comma-separated),
+// only those origins may call the API or open a socket; otherwise any origin is
+// reflected (permissive default, so existing all-in-one deploys keep working).
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+function originAllowed(origin: string | undefined): boolean {
+  if (!ALLOWED_ORIGINS.length) return true;
+  return !!origin && ALLOWED_ORIGINS.includes(origin);
+}
+
 function cors(req: IncomingMessage, res: ServerResponse): void {
   const origin = req.headers.origin;
-  if (origin) res.setHeader("Access-Control-Allow-Origin", origin);
+  if (origin && originAllowed(origin)) res.setHeader("Access-Control-Allow-Origin", origin);
   res.setHeader("Vary", "Origin");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+}
+
+// Lightweight in-memory fixed-window rate limiter, keyed by "bucket:ip".
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function clientIp(req: IncomingMessage): string {
+  const xff = req.headers["x-forwarded-for"];
+  if (typeof xff === "string" && xff) return xff.split(",")[0].trim();
+  return req.socket.remoteAddress ?? "unknown";
+}
+
+/** Returns true if this key is still within `limit` hits per `windowMs`. */
+function rateOk(key: string, limit: number, windowMs: number): boolean {
+  const now = Date.now();
+  const rec = rateBuckets.get(key);
+  if (!rec || rec.resetAt < now) {
+    rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    if (rateBuckets.size > 20_000) {
+      for (const [k, v] of rateBuckets) if (v.resetAt < now) rateBuckets.delete(k);
+    }
+    return true;
+  }
+  rec.count += 1;
+  return rec.count <= limit;
+}
+
+// Attackers get one shared budget across register+login; room creation is
+// separately capped so anonymous room spam can't fill the database.
+const authRateOk = (req: IncomingMessage) => rateOk(`auth:${clientIp(req)}`, 20, 15 * 60 * 1000);
+const roomRateOk = (req: IncomingMessage) => rateOk(`room:${clientIp(req)}`, 40, 60 * 60 * 1000);
+
+/** Baseline hardening headers applied to every response. */
+function securityHeaders(res: ServerResponse): void {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  res.setHeader("Permissions-Policy", "geolocation=(), microphone=(), camera=()");
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -57,11 +108,13 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, path: string
 
   // --- Auth ---
   if (path === "/api/auth/register" && method === "POST") {
+    if (!authRateOk(req)) return sendJson(res, 429, { error: "Too many attempts. Try again later." });
     const { email, password } = await readBody(req);
     const user = await registerUser(String(email ?? ""), String(password ?? ""));
     return sendJson(res, 201, { user, token: signToken(user.id) });
   }
   if (path === "/api/auth/login" && method === "POST") {
+    if (!authRateOk(req)) return sendJson(res, 429, { error: "Too many attempts. Try again later." });
     const { email, password } = await readBody(req);
     const user = await loginUser(String(email ?? ""), String(password ?? ""));
     return sendJson(res, 200, { user, token: signToken(user.id) });
@@ -82,6 +135,7 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, path: string
 
   // --- Rooms ---
   if (path === "/api/rooms" && method === "POST") {
+    if (!roomRateOk(req)) return sendJson(res, 429, { error: "Too many sessions created. Try again later." });
     const uid = userIdFromRequest(req);
     const owner = uid ? getUser(uid) : null;
     const { name, links, deck } = await readBody(req);
@@ -128,8 +182,16 @@ const MIME: Record<string, string> = {
   ".png": "image/png",
 };
 
+// Self-host CSP: the app is same-origin (script/style/socket all 'self').
+// In the split deploy the frontend is served by Vercel, which sets its own CSP.
+const HTML_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+  "img-src 'self' data:; connect-src 'self' ws: wss:; font-src 'self'; " +
+  "base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
 const httpServer = createServer(async (req, res) => {
   const urlPath = decodeURIComponent((req.url ?? "/").split("?")[0]);
+  securityHeaders(res);
 
   if (req.method === "OPTIONS") {
     cors(req, res);
@@ -167,7 +229,9 @@ const httpServer = createServer(async (req, res) => {
       return;
     }
     const body = await readFile(filePath);
-    res.writeHead(200, { "content-type": MIME[extname(filePath)] ?? "application/octet-stream" });
+    const contentType = MIME[extname(filePath)] ?? "application/octet-stream";
+    if (contentType.startsWith("text/html")) res.setHeader("Content-Security-Policy", HTML_CSP);
+    res.writeHead(200, { "content-type": contentType });
     res.end(body);
   } catch {
     res.writeHead(500).end("Internal error");
@@ -178,7 +242,22 @@ const httpServer = createServer(async (req, res) => {
 // WebSocket: live rooms
 // ---------------------------------------------------------------------------
 
-const wss = new WebSocketServer({ server: httpServer, path: "/ws" });
+// Cap frame size: the largest legit message is an ~20 KB "addRounds" paste.
+const wss = new WebSocketServer({ server: httpServer, path: "/ws", maxPayload: 64 * 1024 });
+
+// Per-socket message rate limit (sliding 1s window) to blunt flooding.
+const WS_MSG_LIMIT = 25;
+const wsRate = new WeakMap<WebSocket, { count: number; windowStart: number }>();
+function wsMsgOk(ws: WebSocket): boolean {
+  const now = Date.now();
+  let rec = wsRate.get(ws);
+  if (!rec || now - rec.windowStart > 1000) {
+    rec = { count: 0, windowStart: now };
+    wsRate.set(ws, rec);
+  }
+  rec.count += 1;
+  return rec.count <= WS_MSG_LIMIT;
+}
 
 interface Conn {
   connId: string;
@@ -216,11 +295,17 @@ function leave(ws: WebSocket): void {
   }
 }
 
-wss.on("connection", (ws) => {
+wss.on("connection", (ws, req) => {
+  // Reject cross-origin sockets when an allowlist is configured (anti-CSWSH).
+  if (!originAllowed(req.headers.origin)) {
+    ws.close(1008, "Origin not allowed");
+    return;
+  }
   (ws as WebSocket & { isAlive: boolean }).isAlive = true;
   ws.on("pong", () => ((ws as WebSocket & { isAlive: boolean }).isAlive = true));
 
   ws.on("message", (data) => {
+    if (!wsMsgOk(ws)) return; // Silently drop floods.
     let msg: ClientMessage;
     try {
       msg = JSON.parse(data.toString());
@@ -274,6 +359,9 @@ wss.on("connection", (ws) => {
         break;
       case "activateRound":
         if (isFacilitator) room.activateRound(msg.roundId);
+        break;
+      case "skipRound":
+        if (isFacilitator) room.skipRound();
         break;
       case "addRounds":
         if (isFacilitator) room.addRounds(msg.text);

@@ -95,6 +95,7 @@ export type ClientMessage =
   // Facilitator-only:
   | { type: "finishRound"; estimate: CardValue | null }
   | { type: "activateRound"; roundId: string }
+  | { type: "skipRound" }
   | { type: "addRounds"; text: string }
   | { type: "setDeck"; deck: CardValue[] }
   | { type: "startTimer"; seconds: number }

@@ -4,3 +4,6 @@ dist/
 .DS_Store
 .env
 .vercel
+
+# Local dev SQLite database
+data/

@@ -13,6 +13,7 @@ import { api } from "../api";
 import { useRoom, type UseRoom } from "../useRoom";
 import { getStoredName, storeName } from "../name";
 import { DeckPicker } from "../components/DeckPicker";
+import { Modal } from "../components/Modal";
 import { primeAudio, tick, chime } from "../sound";
 
 export function Room() {
@@ -126,16 +127,16 @@ function RoomLive(props: {
       <div className="room-body">
         <main className="room-main">
           {activeRound ? (
-            <ActiveRound round={activeRound} />
+            <>
+              <ActiveRound round={activeRound} />
+              {state && <Seats state={state} youId={room.youId} />}
+              {state?.revealed && <Results state={state} />}
+            </>
+          ) : total === 0 ? (
+            <p className="muted center-text">No rounds yet — add tasks below.</p>
           ) : (
-            <p className="muted center-text">
-              {total === 0 ? "No rounds yet — add task links below." : "🎉 All rounds are done!"}
-            </p>
+            state && <SessionComplete state={state} canControl={state.youAreFacilitator} onReopen={room.activateRound} />
           )}
-
-          {state && <Seats state={state} youId={room.youId} />}
-
-          {state?.revealed && activeRound && <Results state={state} />}
         </main>
 
         {state && (
@@ -193,18 +194,71 @@ function ActiveRound({ round }: { round: Round }) {
 function Seats({ state, youId }: { state: RoomState; youId: string | null }) {
   return (
     <ul className="seats">
-      {state.users.map((u) => (
-        <li key={u.id} className={`seat ${u.id === youId ? "you" : ""}`}>
-          <div className={`chip ${state.revealed ? "revealed" : u.hasVoted ? "voted" : ""}`}>
-            {state.revealed ? u.vote ?? "–" : u.hasVoted ? "✓" : ""}
-          </div>
-          <span className="seat-name">
-            {u.isFacilitator && <span title="Facilitator">★ </span>}
-            {u.name}
-          </span>
-        </li>
-      ))}
+      {state.users.map((u) => {
+        const isYou = u.id === youId;
+        // Before reveal everyone else shows only "voted"; you see your own card.
+        const showValue = state.revealed || (isYou && u.vote != null);
+        return (
+          <li key={u.id} className={`seat ${isYou ? "you" : ""}`}>
+            <div
+              className={`chip ${
+                state.revealed ? "revealed" : isYou && u.vote != null ? "mine" : u.hasVoted ? "voted" : ""
+              }`}
+            >
+              {showValue ? u.vote ?? "–" : u.hasVoted ? "✓" : ""}
+            </div>
+            <span className="seat-name">
+              {u.isFacilitator && <span title="Facilitator">★ </span>}
+              {isYou ? "You" : u.name}
+            </span>
+          </li>
+        );
+      })}
     </ul>
+  );
+}
+
+// ---- Session complete summary ----
+function SessionComplete({
+  state,
+  canControl,
+  onReopen,
+}: {
+  state: RoomState;
+  canControl: boolean;
+  onReopen: (roundId: string) => void;
+}) {
+  const rounds = state.rounds;
+  const estimated = rounds.filter((r) => r.estimate != null).length;
+  return (
+    <div className="session-complete">
+      <div className="complete-hero">
+        <span className="complete-emoji">🎉</span>
+        <h2>Session complete</h2>
+        <p className="muted">
+          {rounds.length} round{rounds.length === 1 ? "" : "s"} estimated · {estimated} with an agreed estimate
+        </p>
+      </div>
+      <ul className="summary-list">
+        {rounds.map((r) => (
+          <li key={r.id} className="summary-row">
+            <span className="summary-title" title={r.title}>
+              {r.title}
+            </span>
+            {r.estimate != null ? (
+              <span className="summary-estimate">{r.estimate}</span>
+            ) : (
+              <span className="muted small">no estimate</span>
+            )}
+            {canControl && (
+              <button className="ghost sm" onClick={() => onReopen(r.id)}>
+                Re-open
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -255,18 +309,39 @@ function Deck(props: {
   disabled: boolean;
   onPick: (v: CardValue) => void;
 }) {
+  const locked = props.disabled || props.revealed;
+  const hint = props.disabled
+    ? null
+    : props.revealed
+    ? "Cards revealed"
+    : props.selected != null
+    ? "You picked"
+    : "Pick a card to vote";
   return (
-    <div className={`deck ${props.disabled || props.revealed ? "disabled" : ""}`}>
-      {props.deck.map((value) => (
-        <button
-          key={value}
-          className={`playing-card ${props.selected === value ? "selected" : ""}`}
-          disabled={props.disabled || props.revealed}
-          onClick={() => props.onPick(value)}
-        >
-          {value}
-        </button>
-      ))}
+    <div className="deck-wrap">
+      <div className={`deck ${locked ? "disabled" : ""}`}>
+        {props.deck.map((value) => {
+          const isSelected = props.selected === value;
+          return (
+            <button
+              key={value}
+              className={`playing-card ${isSelected ? "selected" : ""}`}
+              disabled={locked}
+              aria-pressed={isSelected}
+              onClick={() => props.onPick(value)}
+            >
+              {value}
+              {isSelected && <span className="card-check" aria-hidden>✓</span>}
+            </button>
+          );
+        })}
+      </div>
+      {hint && (
+        <p className="deck-hint">
+          {hint}
+          {props.selected != null && !props.revealed && <strong className="deck-hint-pick"> {props.selected}</strong>}
+        </p>
+      )}
     </div>
   );
 }
@@ -281,9 +356,15 @@ function FacilitatorBar({ state, room, round }: { state: RoomState; room: UseRoo
 
   if (!state.revealed) {
     const anyVotes = state.users.some((u) => u.hasVoted);
+    const pendingCount = state.rounds.filter((r) => r.status === "pending").length;
     return (
       <div className="facilitator-bar">
         <TimerControls room={room} running={state.timerEndsAt != null} />
+        {pendingCount > 0 && (
+          <button className="ghost" onClick={room.skipRound} title="Send this round to the bottom of the queue">
+            Skip ↓
+          </button>
+        )}
         <button className="primary" onClick={room.reveal} disabled={!anyVotes}>
           Reveal cards
         </button>
@@ -343,7 +424,6 @@ function TimerControls({ room, running }: { room: UseRoom; running: boolean }) {
 // ---- Facilitator: deck switch + add rounds ----
 function FacilitatorExtras({ state, room }: { state: RoomState; room: UseRoom }) {
   const [adding, setAdding] = useState(false);
-  const [text, setText] = useState("");
   return (
     <div className="facilitator-extras">
       <div className="fx-group">
@@ -351,38 +431,50 @@ function FacilitatorExtras({ state, room }: { state: RoomState; room: UseRoom })
         <DeckPicker value={state.deck} onChange={room.setDeck} />
       </div>
       <div className="fx-group">
-        {adding ? (
-          <div className="add-rounds">
-            <textarea
-              autoFocus
-              rows={3}
-              value={text}
-              placeholder="Paste more task links, one per line…"
-              onChange={(e) => setText(e.target.value)}
-            />
-            <div className="add-rounds-actions">
-              <button
-                className="primary sm"
-                onClick={() => {
-                  if (text.trim()) room.addRounds(text);
-                  setText("");
-                  setAdding(false);
-                }}
-              >
-                Add rounds
-              </button>
-              <button className="ghost sm" onClick={() => (setText(""), setAdding(false))}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        ) : (
-          <button className="ghost sm" onClick={() => setAdding(true)}>
-            + Add tasks
-          </button>
-        )}
+        <button className="ghost sm" onClick={() => setAdding(true)}>
+          + Add tasks
+        </button>
       </div>
+      {adding && (
+        <AddTasksModal
+          onClose={() => setAdding(false)}
+          onAdd={(text) => {
+            room.addRounds(text);
+            setAdding(false);
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+function AddTasksModal({ onClose, onAdd }: { onClose: () => void; onAdd: (text: string) => void }) {
+  const [text, setText] = useState("");
+  const submit = () => {
+    if (text.trim()) onAdd(text);
+    else onClose();
+  };
+  return (
+    <Modal title="Add tasks" onClose={onClose}>
+      <p className="muted small">
+        Paste task links or plain lines — each becomes a new round at the bottom of the queue.
+      </p>
+      <textarea
+        autoFocus
+        rows={7}
+        value={text}
+        placeholder={"https://your.atlassian.net/browse/PROJ-123\nhttps://linear.app/acme/issue/ENG-45\nUX review of the new onboarding"}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <div className="modal-actions">
+        <button className="ghost" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="primary" disabled={!text.trim()} onClick={submit}>
+          Add rounds
+        </button>
+      </div>
+    </Modal>
   );
 }
 
@@ -406,8 +498,15 @@ function RoundsSidebar(props: {
               <div
                 className="round-head"
                 onClick={() => setOpenId(isOpen ? null : r.id)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setOpenId(isOpen ? null : r.id);
+                  }
+                }}
                 role="button"
                 tabIndex={0}
+                aria-expanded={isOpen}
               >
                 <span className={`round-dot ${r.status}`} />
                 <span className="round-title" title={r.title}>

@@ -12,6 +12,16 @@ import { parseRounds } from "./links.js";
 
 const EPHEMERAL_TTL_MS = 24 * 60 * 60 * 1000;
 
+// Guardrails so untrusted WebSocket input can't bloat memory or the DB.
+const MAX_NAME_LEN = 60;
+const MAX_DECK_CARDS = 24;
+const MAX_CARD_LEN = 8;
+const MAX_ROUNDS_TEXT_LEN = 20_000;
+
+function cleanName(name: string): string {
+  return name.trim().slice(0, MAX_NAME_LEN) || "Anonymous";
+}
+
 interface RoomRow {
   id: string;
   name: string;
@@ -170,7 +180,7 @@ export class LiveRoom {
   }
 
   addParticipant(connId: string, name: string, userId: string | null): void {
-    this.participants.set(connId, { connId, name: name.trim() || "Anonymous", userId, joinedAt: Date.now() });
+    this.participants.set(connId, { connId, name: cleanName(name), userId, joinedAt: Date.now() });
     // First arrival in an ephemeral room becomes the facilitator.
     if (this.ephemeral && this.managerConnId === null) this.managerConnId = connId;
   }
@@ -190,11 +200,13 @@ export class LiveRoom {
 
   rename(connId: string, name: string): void {
     const p = this.participants.get(connId);
-    if (p) p.name = name.trim() || "Anonymous";
+    if (p) p.name = cleanName(name);
   }
 
   vote(connId: string, value: CardValue | null): void {
     if (this.revealed || !this.activeRound()) return;
+    // Ignore votes that aren't a card in the current deck (integrity guard).
+    if (value !== null && !this.deck.includes(value)) return;
     if (value === null || this.votes.get(connId) === value) this.votes.delete(connId);
     else this.votes.set(connId, value);
   }
@@ -244,8 +256,26 @@ export class LiveRoom {
     this.reset();
   }
 
+  /** Send the active round to the bottom of the queue and activate the next pending one. */
+  skipRound(): void {
+    const active = this.activeRound();
+    if (!active) return;
+    const next = db
+      .prepare("SELECT id FROM rounds WHERE room_id = ? AND status = 'pending' ORDER BY order_index LIMIT 1")
+      .get(this.id) as { id: string } | undefined;
+    if (!next) return; // Nothing to skip to — leave it active.
+    const maxOrder = (db.prepare("SELECT MAX(order_index) AS m FROM rounds WHERE room_id = ?").get(this.id) as {
+      m: number | null;
+    }).m ?? 0;
+    db.transaction(() => {
+      db.prepare("UPDATE rounds SET status = 'pending', order_index = ? WHERE id = ?").run(maxOrder + 1, active.id);
+      db.prepare("UPDATE rounds SET status = 'active' WHERE id = ?").run(next.id);
+    })();
+    this.reset();
+  }
+
   addRounds(text: string): void {
-    const parsed = parseRounds(text);
+    const parsed = parseRounds(text.slice(0, MAX_ROUNDS_TEXT_LEN));
     if (!parsed.length) return;
     const now = Date.now();
     const max = (db.prepare("SELECT MAX(order_index) AS m FROM rounds WHERE room_id = ?").get(this.id) as {
@@ -266,9 +296,13 @@ export class LiveRoom {
   }
 
   setDeck(deck: CardValue[]): void {
-    if (!deck.length) return;
-    this.deck = deck;
-    db.prepare("UPDATE rooms SET deck = ? WHERE id = ?").run(JSON.stringify(deck), this.id);
+    const clean = deck
+      .map((v) => String(v).trim().slice(0, MAX_CARD_LEN))
+      .filter(Boolean)
+      .slice(0, MAX_DECK_CARDS);
+    if (!clean.length) return;
+    this.deck = clean;
+    db.prepare("UPDATE rooms SET deck = ? WHERE id = ?").run(JSON.stringify(clean), this.id);
     this.reset(); // values differ across decks
   }
 
@@ -308,7 +342,8 @@ export class LiveRoom {
       id: p.connId,
       name: p.name,
       hasVoted: this.votes.has(p.connId),
-      vote: this.revealed ? this.votes.get(p.connId) ?? null : null,
+      // Others' votes stay hidden until reveal, but you can always see your own.
+      vote: this.revealed || p.connId === viewerConnId ? this.votes.get(p.connId) ?? null : null,
       isFacilitator: this.isFacilitator(p.connId),
     }));
     return {

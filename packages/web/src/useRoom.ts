@@ -24,6 +24,7 @@ export interface UseRoom {
   rename: (name: string) => void;
   finishRound: (estimate: CardValue | null) => void;
   activateRound: (roundId: string) => void;
+  skipRound: () => void;
   addRounds: (text: string) => void;
   setDeck: (deck: CardValue[]) => void;
   startTimer: (seconds: number) => void;
@@ -114,6 +115,7 @@ export function useRoom(
     rename: (n) => send({ type: "rename", name: n }),
     finishRound: (estimate) => send({ type: "finishRound", estimate }),
     activateRound: (roundId) => send({ type: "activateRound", roundId }),
+    skipRound: () => send({ type: "skipRound" }),
     addRounds: (text) => send({ type: "addRounds", text }),
     setDeck: (deck) => send({ type: "setDeck", deck }),
     startTimer: (seconds) => send({ type: "startTimer", seconds }),
