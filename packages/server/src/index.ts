@@ -248,6 +248,7 @@ wss.on("connection", (ws) => {
     if (!conn) return;
     const { room, connId } = conn;
     const isFacilitator = room.isFacilitator(connId);
+    let extra: ServerMessage | undefined;
 
     switch (msg.type) {
       case "vote":
@@ -264,7 +265,12 @@ wss.on("connection", (ws) => {
         if (isFacilitator) room.reset();
         break;
       case "finishRound":
-        if (isFacilitator) room.finishRound(msg.estimate);
+        if (isFacilitator) {
+          const finishedId = room.toState(connId).activeRoundId;
+          room.finishRound(msg.estimate);
+          // Push the just-finished round's votes so open clients fill history.
+          if (finishedId) extra = { type: "roundHistory", roundId: finishedId, votes: room.roundVotes(finishedId) };
+        }
         break;
       case "activateRound":
         if (isFacilitator) room.activateRound(msg.roundId);
@@ -286,7 +292,7 @@ wss.on("connection", (ws) => {
       default:
         return;
     }
-    broadcast(room);
+    broadcast(room, extra);
   });
 
   ws.on("close", () => leave(ws));
