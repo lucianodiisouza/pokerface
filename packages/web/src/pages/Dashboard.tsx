@@ -1,14 +1,26 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../auth";
-import { api } from "../api";
+import { api, type RoomSummary } from "../api";
 import { DeckPicker } from "../components/DeckPicker";
+import { Modal } from "../components/Modal";
 
 export function Dashboard() {
   const { user, logout, updateDefaultDeck } = useAuth();
+  const qc = useQueryClient();
   const { data: rooms = null } = useQuery({
     queryKey: ["myRooms"],
     queryFn: async () => (await api.myRooms()).rooms,
+  });
+
+  const [pendingDelete, setPendingDelete] = useState<RoomSummary | null>(null);
+  const del = useMutation({
+    mutationFn: (id: string) => api.deleteRoom(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["myRooms"] });
+      setPendingDelete(null);
+    },
   });
 
   return (
@@ -46,7 +58,7 @@ export function Dashboard() {
           ) : (
             <ul className="session-list">
               {rooms.map((r) => (
-                <li key={r.id}>
+                <li key={r.id} className="session-item">
                   <Link to={`/r/${r.id}`} className="session-row">
                     <span className="session-name">{r.name}</span>
                     <span className="session-meta muted small">
@@ -54,12 +66,42 @@ export function Dashboard() {
                       {new Date(r.createdAt).toLocaleDateString()}
                     </span>
                   </Link>
+                  <button
+                    className="session-delete"
+                    aria-label={`Delete ${r.name}`}
+                    title="Delete session"
+                    onClick={() => setPendingDelete(r)}
+                  >
+                    🗑
+                  </button>
                 </li>
               ))}
             </ul>
           )}
         </section>
       </main>
+
+      {pendingDelete && (
+        <Modal title="Delete session?" onClose={() => !del.isPending && setPendingDelete(null)}>
+          <p className="muted">
+            <strong className="text-strong">{pendingDelete.name}</strong> and all of its rounds and recorded
+            votes will be permanently deleted. This can’t be undone.
+          </p>
+          {del.isError && (
+            <p className="error-text">
+              {del.error instanceof Error ? del.error.message : "Could not delete the session"}
+            </p>
+          )}
+          <div className="modal-actions">
+            <button className="ghost" disabled={del.isPending} onClick={() => setPendingDelete(null)}>
+              Cancel
+            </button>
+            <button className="danger" disabled={del.isPending} onClick={() => del.mutate(pendingDelete.id)}>
+              {del.isPending ? "Deleting…" : "Delete session"}
+            </button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

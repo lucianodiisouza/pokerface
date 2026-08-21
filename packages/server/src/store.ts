@@ -121,6 +121,16 @@ export function roomsForOwner(ownerId: string): {
   return rows.map((r) => ({ ...r, finishedCount: r.finishedCount ?? 0 }));
 }
 
+/**
+ * Delete a room owned by `ownerId` (its rounds and votes cascade). Returns true
+ * if a matching owned room existed and was removed. Scoping the DELETE by
+ * owner_id means a non-owner can never delete someone else's room.
+ */
+export function deleteOwnedRoom(id: string, ownerId: string): boolean {
+  const info = db.prepare("DELETE FROM rooms WHERE id = ? AND owner_id = ?").run(id, ownerId);
+  return info.changes > 0;
+}
+
 // ---- Live, in-memory room layer ----
 
 interface Participant {
@@ -392,6 +402,15 @@ class RoomStore {
       room.stopTimer();
       this.live.delete(room.id);
     }
+  }
+
+  /** Force a room out of the live cache (used when a room is deleted). */
+  evict(id: string): LiveRoom | null {
+    const room = this.live.get(id);
+    if (!room) return null;
+    room.stopTimer();
+    this.live.delete(id);
+    return room;
   }
 }
 

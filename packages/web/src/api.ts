@@ -63,4 +63,5 @@ export const api = {
     req<{ id: string }>("POST", "/api/rooms", input),
   myRooms: () => req<{ rooms: RoomSummary[] }>("GET", "/api/rooms"),
   roomDetail: (id: string) => req<RoomDetail>("GET", `/api/rooms/${id}`),
+  deleteRoom: (id: string) => req<{ ok: true }>("DELETE", `/api/rooms/${id}`),
 };

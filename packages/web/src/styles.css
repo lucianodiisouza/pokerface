@@ -249,7 +249,14 @@ label {
   flex-direction: column;
   gap: 8px;
 }
+.session-item {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
 .session-row {
+  flex: 1;
+  min-width: 0;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -266,6 +273,33 @@ label {
 }
 .session-name {
   font-weight: 600;
+}
+.session-delete {
+  flex-shrink: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--muted);
+  padding: 0 14px;
+  font-size: 16px;
+}
+.session-delete:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+/* Destructive action button */
+.danger {
+  background: var(--danger);
+  color: #2a0808;
+  padding: 12px 22px;
+  font-weight: 600;
+}
+.danger:hover {
+  filter: brightness(1.06);
+}
+.text-strong {
+  color: var(--text);
 }
 
 /* ---- Room ---- */

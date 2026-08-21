@@ -16,7 +16,7 @@ import {
   userIdFromRequest,
   verifyToken,
 } from "./auth.js";
-import { createRoom, roomStore, roomsForOwner, type LiveRoom } from "./store.js";
+import { createRoom, deleteOwnedRoom, roomStore, roomsForOwner, type LiveRoom } from "./store.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 3000);
@@ -174,6 +174,26 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, path: string
       rounds: state.rounds,
       history,
     });
+  }
+  if (roomMatch && method === "DELETE") {
+    const uid = userIdFromRequest(req);
+    if (!uid) return sendJson(res, 401, { error: "Not signed in" });
+    const roomId = roomMatch[1];
+    if (!deleteOwnedRoom(roomId, uid)) return sendJson(res, 404, { error: "Room not found" });
+    // Evict any live copy and disconnect its participants.
+    const live = roomStore.evict(roomId);
+    if (live) {
+      const sockets = roomSockets.get(roomId);
+      if (sockets) {
+        for (const ws of sockets) {
+          send(ws, { type: "error", message: "This session was deleted by its owner." });
+          conns.delete(ws);
+          ws.close();
+        }
+        roomSockets.delete(roomId);
+      }
+    }
+    return sendJson(res, 200, { ok: true });
   }
 
   sendJson(res, 404, { error: "Not found" });
