@@ -1,0 +1,19 @@
+{
+  "name": "pokerface",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A simple, self-hostable, real-time planning poker app.",
+  "license": "MIT",
+  "packageManager": "pnpm@10.25.0",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @pokerface/server --filter @pokerface/web dev",
+    "build": "pnpm --filter @pokerface/web build && pnpm --filter @pokerface/server build",
+    "start": "pnpm --filter @pokerface/server start"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild"]
+  }
+}
