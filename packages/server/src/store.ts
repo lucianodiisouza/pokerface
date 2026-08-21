@@ -185,8 +185,24 @@ export class LiveRoom {
   isFacilitator(connId: string): boolean {
     const p = this.participants.get(connId);
     if (!p) return false;
-    if (this.ownerId) return p.userId === this.ownerId;
+    // The signed-in owner of an owned room can always facilitate it.
+    if (this.ownerId && p.userId === this.ownerId) return true;
+    // Otherwise the "manager" connection facilitates: the first arrival in an
+    // ephemeral room, or a participant the current facilitator handed off to.
     return connId === this.managerConnId;
+  }
+
+  /**
+   * Hand facilitation to another present participant. In an ephemeral room this
+   * transfers the role; in an owned room the owner keeps it and the target
+   * becomes an additional co-facilitator. Returns true if it took effect.
+   */
+  passFacilitator(fromConnId: string, targetConnId: string): boolean {
+    if (!this.isFacilitator(fromConnId)) return false;
+    if (fromConnId === targetConnId) return false;
+    if (!this.participants.has(targetConnId)) return false;
+    this.managerConnId = targetConnId;
+    return true;
   }
 
   /**
@@ -208,11 +224,15 @@ export class LiveRoom {
   removeParticipant(connId: string): boolean {
     this.participants.delete(connId);
     this.votes.delete(connId);
-    if (this.ephemeral && connId === this.managerConnId) {
-      // Promote the longest-connected remaining participant.
-      const next = [...this.participants.values()].sort((a, b) => a.joinedAt - b.joinedAt)[0];
-      this.managerConnId = next?.connId ?? null;
-      return next != null;
+    if (connId === this.managerConnId) {
+      if (this.ephemeral) {
+        // Promote the longest-connected remaining participant.
+        const next = [...this.participants.values()].sort((a, b) => a.joinedAt - b.joinedAt)[0];
+        this.managerConnId = next?.connId ?? null;
+        return next != null;
+      }
+      // Owned room: a delegated co-facilitator left, so revert to owner-only.
+      this.managerConnId = null;
     }
     return false;
   }

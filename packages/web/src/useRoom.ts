@@ -29,6 +29,7 @@ export interface UseRoom {
   setDeck: (deck: CardValue[]) => void;
   startTimer: (seconds: number) => void;
   cancelTimer: () => void;
+  passFacilitator: (targetId: string) => void;
 }
 
 function wsUrl(): string {
@@ -120,5 +121,6 @@ export function useRoom(
     setDeck: (deck) => send({ type: "setDeck", deck }),
     startTimer: (seconds) => send({ type: "startTimer", seconds }),
     cancelTimer: () => send({ type: "cancelTimer" }),
+    passFacilitator: (targetId) => send({ type: "passFacilitator", targetId }),
   };
 }

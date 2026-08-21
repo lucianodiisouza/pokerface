@@ -402,6 +402,9 @@ wss.on("connection", (ws, req) => {
       case "cancelTimer":
         if (isFacilitator) room.stopTimer();
         break;
+      case "passFacilitator":
+        if (isFacilitator) room.passFacilitator(connId, String(msg.targetId));
+        break;
       default:
         return;
     }

@@ -99,7 +99,8 @@ export type ClientMessage =
   | { type: "addRounds"; text: string }
   | { type: "setDeck"; deck: CardValue[] }
   | { type: "startTimer"; seconds: number }
-  | { type: "cancelTimer" };
+  | { type: "cancelTimer" }
+  | { type: "passFacilitator"; targetId: string };
 
 // ---- Server -> Client (WebSocket) messages ----
 
