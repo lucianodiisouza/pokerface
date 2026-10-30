@@ -101,20 +101,21 @@ pnpm dev
 
 Open <http://localhost:5173> during development.
 
-## Deployment (split: Railway + Vercel)
+## Deployment (split: Coolify + Vercel)
 
-The reference deployment runs the **backend on Railway** and the **frontend on
+The reference deployment runs the **backend on Coolify** and the **frontend on
 Vercel** at <https://poker.oprimo.dev>.
 
-- **Backend (Railway)** — deploys from [`railway.json`](railway.json). Railway
-  builds with Nixpacks, starts `@pokerface/server`, and health-checks `/healthz`.
-  Railway assigns a public domain like `pokerface-production.up.railway.app`.
+- **Backend (Coolify)** — builds from the [`Dockerfile`](Dockerfile), starts
+  `@pokerface/server` on port 3000, and health-checks `/healthz`. Run one replica:
+  live rooms are held in memory.
 - **Frontend (Vercel)** — deploys from [`vercel.json`](vercel.json): builds only
   `@pokerface/web` and serves `packages/web/dist` with an SPA rewrite. Set the
-  build-time env var so the client knows where the backend lives:
+  build-time env var so the client knows where the backend lives, and keep the
+  CSP `connect-src` in `vercel.json` pointing at the same origin:
 
   ```
-  VITE_WS_URL = wss://<your-railway-domain>/ws
+  VITE_WS_URL = wss://<your-backend-domain>/ws
   ```
 
 When `VITE_WS_URL` is unset the client falls back to the same origin, which is
@@ -124,8 +125,8 @@ what the all-in-one self-host setup below relies on.
 
 Both services auto-deploy on every push to `main`:
 
-- **Railway** is connected to this GitHub repo (service source → `main`) and rebuilds
-  the backend on push. It needs a **Volume** (mounted at `/data`) plus the env vars
+- **Coolify** is connected to this GitHub repo and rebuilds the backend on push. It
+  needs a **persistent volume** mounted at `/data` plus the env vars
   `DATABASE_PATH=/data/pokerface.db` and `JWT_SECRET` so accounts and history persist.
   For a split deployment, also set `ALLOWED_ORIGINS` to your frontend origin (e.g.
   `https://poker.oprimo.dev`) so the API and WebSocket only accept requests from it.

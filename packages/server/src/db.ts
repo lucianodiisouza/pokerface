@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 // SQLite lives on disk so accounts, saved rooms and history survive restarts.
-// On Railway, point DATABASE_PATH at a mounted volume (e.g. /data/pokerface.db).
+// In production, point DATABASE_PATH at a mounted volume (e.g. /data/pokerface.db).
 const DB_PATH = resolve(process.env.DATABASE_PATH ?? "./data/pokerface.db");
 mkdirSync(dirname(DB_PATH), { recursive: true });
 
