@@ -82,7 +82,7 @@ All configuration is via environment variables on the **server**:
 | `ALLOWED_SIGNUP_DOMAINS` | *(unset = any)* | Comma-separated email-domain allowlist for registration (e.g. `acme.com`). |
 
 The **web** client has one build-time variable, `VITE_WS_URL`, used only for the split
-Railway + Vercel deploy (see below). Unset, the client talks to the same origin at `/ws`.
+Coolify + Vercel deploy (see below). Unset, the client talks to the same origin at `/ws`.
 
 > [!IMPORTANT]
 > If `JWT_SECRET` is unset, the server generates a new random secret on every boot, so
